@@ -9,6 +9,41 @@ extern volatile int hb_binary_image_count;
 
 void run_binary_image_tests(void)
 {
+    HB_TEST_BEGIN("testUploadByteLimit");
+    Honeybadger* sdk = [Honeybadger sharedInstance];
+    NSData* boundary = [NSMutableData dataWithLength:262144];
+    HB_ASSERT_TRUE([sdk noticeDataForUpload:boundary] == boundary);
+    HB_ASSERT_TRUE([sdk noticeDataForUpload:[NSMutableData dataWithLength:262145]] == nil);
+
+    HB_TEST_BEGIN("testOversizedImagePathsKeepSymbolicationMetadata");
+    NSString* path = [@"/" stringByPaddingToLength:350 withString:@"x" startingAtIndex:0];
+    NSMutableArray* table = [NSMutableArray array];
+    for ( int i = 0; i < 985; i++ ) {
+        [table addObject:@{@"name": [path stringByAppendingString:@"/Example"], @"uuid": @"abc", @"load_address": @"0x1000"}];
+    }
+    NSMutableDictionary* notice = [@{@"binary_images": table, @"error": @"test"} mutableCopy];
+    NSData* raw = [NSJSONSerialization dataWithJSONObject:notice options:0 error:nil];
+    HB_ASSERT_TRUE(raw.length > 262144);
+    NSData* upload = [sdk noticeDataForUpload:raw];
+    HB_ASSERT_TRUE(upload.length > 0 && upload.length <= 262144);
+    NSDictionary* decoded = [NSJSONSerialization JSONObjectWithData:upload options:0 error:nil];
+    HB_ASSERT_EQ_INT([decoded[@"binary_images"] count], 985);
+    NSDictionary* last = [decoded[@"binary_images"] lastObject];
+    HB_ASSERT_TRUE([last[@"name"] isEqual:@"Example"]);
+    HB_ASSERT_TRUE([last[@"uuid"] isEqual:@"abc"]);
+    HB_ASSERT_TRUE([last[@"load_address"] isEqual:@"0x1000"]);
+
+    HB_TEST_BEGIN("testOversizedImageTableFallsBackToNoticeOnly");
+    notice[@"error"] = [@"x" stringByPaddingToLength:250000 withString:@"x" startingAtIndex:0];
+    raw = [NSJSONSerialization dataWithJSONObject:notice options:0 error:nil];
+    upload = [sdk noticeDataForUpload:raw];
+    decoded = [NSJSONSerialization JSONObjectWithData:upload options:0 error:nil];
+    HB_ASSERT_TRUE(decoded[@"binary_images"] == nil);
+    HB_ASSERT_TRUE([decoded[@"error"] isEqual:notice[@"error"]]);
+    notice[@"error"] = [@"x" stringByPaddingToLength:262145 withString:@"x" startingAtIndex:0];
+    raw = [NSJSONSerialization dataWithJSONObject:notice options:0 error:nil];
+    HB_ASSERT_TRUE([sdk noticeDataForUpload:raw] == nil);
+
     HB_TEST_BEGIN("testStaticTableMatchesDyld");
     hb_refresh_binary_images();
     HB_ASSERT_TRUE(hb_binary_image_count > 0);
