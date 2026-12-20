@@ -32,6 +32,7 @@ int hb_build_signal_addresses(void* uap,
 // these declarations let tests message the private methods on the shared
 // singleton without changing the shipped header.
 @interface Honeybadger (Testing)
+- (NSData*) noticeDataForUpload:(NSData*)data;
 + (instancetype) sharedInstance;
 - (NSString*) environment;
 - (NSDictionary*) buildPayload:(NSDictionary*)data;

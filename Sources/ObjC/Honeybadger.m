@@ -1415,8 +1415,42 @@ HB_PRIVATE void hb_signal_handler(int signal, siginfo_t* info, void* uap)
     [self sendPayloadData:dataToSend filePath:filePath];
 }
 
+// The notices API accepts at most 256 KiB. Compact at the transport boundary
+// so reports queued by older versions and replayed signals are covered too.
+// Keep every image's symbolication metadata whenever shortened paths suffice.
+- (NSData*) noticeDataForUpload:(NSData*)data
+{
+    const NSUInteger limit = 262144;
+    if ( data.length <= limit ) return data;
+
+    id body = [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:nil];
+    if ( ![body isKindOfClass:[NSDictionary class]] ) return nil;
+    id images = body[@"binary_images"];
+    if ( ![images isKindOfClass:[NSArray class]] ) return nil;
+
+    for ( id image in images ) {
+        if ( ![image isKindOfClass:[NSDictionary class]] ) continue;
+        NSString* name = image[@"name"];
+        if ( [name isKindOfClass:[NSString class]] ) image[@"name"] = name.lastPathComponent;
+    }
+    NSData* compact = [self serializeJSONObject:body];
+    if ( compact && compact.length <= limit ) return compact;
+
+    // A backtrace without image metadata is still more useful than a 413.
+    [body removeObjectForKey:@"binary_images"];
+    compact = [self serializeJSONObject:body];
+    return compact.length <= limit ? compact : nil;
+}
+
 - (void) sendPayloadData:(NSData*)dataToSend filePath:(NSString*)filePath
 {
+    dataToSend = [self noticeDataForUpload:dataToSend];
+    if ( !dataToSend ) {
+        NSLog(@"Honeybadger: dropping oversized report after compaction failed");
+        if ( filePath ) [[NSFileManager defaultManager] removeItemAtPath:filePath error:nil];
+        return;
+    }
+
     // Local/dev override: HONEYBADGER_ENDPOINT=http://localhost:8011 points the
     // SDK at a local collector (e2e testing). Otherwise the configured
     // endpoint (EU stack, proxy), otherwise the production default.
